@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>MED OS</title>
+<meta name="theme-color" content="#3E7C6C" />
+<meta name="description" content="MED OS — Apprendre, raisonner, s'exprimer, progresser." />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body data-theme="light">
+
+<div id="app" class="phone">
+
+  <!-- SPLASH -->
+  <section id="screen-splash" class="screen active">
+    <div class="splash">
+      <div class="logo">⚕</div>
+      <h1 class="brand">MED OS</h1>
+      <p class="tagline">Apprendre. Raisonner. S'exprimer. Progresser.</p>
+      <button class="btn-primary" data-nav="login">Commencer</button>
+      <p class="version">V0.1 — shell web/PWA</p>
+    </div>
+  </section>
+
+  <!-- LOGIN -->
+  <section id="screen-login" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-nav="splash">←</button>
+      <span class="topbar-title">Connexion</span>
+      <button class="icon-btn" id="theme-toggle-login">◐</button>
+    </header>
+    <div class="content">
+      <label class="field-label">Adresse e-mail</label>
+      <input class="field" type="email" placeholder="etudiante@exemple.cd" />
+      <label class="field-label">Mot de passe</label>
+      <input class="field" type="password" placeholder="••••••••••" />
+      <button class="btn-primary mt" data-nav="onboarding">Se connecter</button>
+      <div class="badge-row">
+        <span class="coming-soon">🔒 Authentification réelle (Supabase) à venir</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ONBOARDING -->
+  <section id="screen-onboarding" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-nav="login">←</button>
+      <span class="topbar-title">Ton profil</span>
+      <button class="icon-btn" id="theme-toggle-onb">◐</button>
+    </header>
+    <div class="content">
+      <label class="field-label">Niveau académique</label>
+      <div class="chip-row" id="level-chips">
+        <button class="chip" data-level="B1">B1</button>
+        <button class="chip" data-level="B2">B2</button>
+        <button class="chip active" data-level="B3">B3</button>
+        <button class="chip" data-level="M1">M1</button>
+        <button class="chip" data-level="M2">M2</button>
+      </div>
+      <label class="field-label">Université</label>
+      <input class="field" id="university-input" type="text" placeholder="Nom de ton université" />
+      <label class="field-label">Objectif principal</label>
+      <input class="field" type="text" placeholder="Ex : réussir mon année en cours" />
+      <button class="btn-primary mt" data-nav="app">Entrer dans MED OS</button>
+    </div>
+  </section>
+
+  <!-- MAIN APP -->
+  <section id="screen-app" class="screen">
+    <header class="app-header">
+      <div>
+        <p class="eyebrow" id="header-level">B3 • Médecine</p>
+        <h1 class="greeting" id="header-title">Bonjour 👋🏽</h1>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" id="theme-toggle-app">◐</button>
+        <button class="avatar-btn" data-nav="profile">👤</button>
+      </div>
+    </header>
+
+    <div class="tab-content">
+      <!-- HOME -->
+      <div class="tab-panel active" data-tab="home">
+        <div class="card">
+          <p class="card-label">Aujourd'hui</p>
+          <div class="empty-state">
+            <div class="empty-icon">✨</div>
+            <p class="empty-title">Pas encore d'activité recommandée</p>
+            <p class="empty-sub">Importe un cours dans Learn pour que MED OS te propose quoi travailler en priorité.</p>
+          </div>
+          <button class="btn-primary" data-goto-tab="learn">Aller à Learn</button>
+        </div>
+        <p class="section-title">Ta progression</p>
+        <div class="card">
+          <div class="empty-state">
+            <div class="empty-icon">📈</div>
+            <p class="empty-title">Aucune donnée de progression pour le moment</p>
+            <p class="empty-sub">Tes scores apparaîtront ici après tes premiers entraînements réels — MED OS n'affiche jamais de scores fictifs.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEARN -->
+      <div class="tab-panel" data-tab="learn">
+        <button class="upload-zone">
+          <div class="upload-icon">⬆</div>
+          <p>Importer un cours (PDF)</p>
+          <span class="coming-soon">Import + analyse IA à venir</span>
+        </button>
+        <p class="section-title">Tes cours</p>
+        <div class="card">
+          <div class="empty-state">
+            <div class="empty-icon">📄</div>
+            <p class="empty-title">Aucun cours importé pour le moment</p>
+            <p class="empty-sub">Une fois l'import PDF branché, tes cours et leurs notions classées (essentiel / important / complémentaire) apparaîtront ici.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- TRAIN -->
+      <div class="tab-panel" data-tab="train">
+        <div class="card center-card">
+          <div class="empty-state">
+            <div class="empty-icon">⚡</div>
+            <p class="empty-title">Aucune notion identifiée pour le moment</p>
+            <p class="empty-sub">Importe un cours dans Learn : les QCM, flashcards et questions ouvertes seront générés à partir de ses notions réelles.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ORAL -->
+      <div class="tab-panel" data-tab="oral">
+        <div class="oral-center">
+          <p class="eyebrow">Think Fast</p>
+          <h2 class="subject">Otite</h2>
+          <p class="timer">⏱ <span id="timer-display">2:00</span></p>
+          <button class="record-btn" id="record-btn">🎙</button>
+          <p class="hint" id="oral-hint">Appuie pour t'enregistrer et présenter le sujet</p>
+          <span class="coming-soon" id="oral-coming-soon" style="display:none">Analyse vocale IA à venir</span>
+        </div>
+      </div>
+
+      <!-- PROGRESS -->
+      <div class="tab-panel" data-tab="progress">
+        <div class="card center-card">
+          <div class="empty-state">
+            <div class="empty-icon">📊</div>
+            <p class="empty-title">Pas encore de données de maîtrise</p>
+            <p class="empty-sub">Tes scores réels par matière et notion apparaîtront ici dès que tu auras réalisé des exercices dans Train.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab-btn="home"><span>🏠</span><small>Accueil</small></button>
+      <button class="nav-item" data-tab-btn="learn"><span>📚</span><small>Learn</small></button>
+      <button class="nav-item" data-tab-btn="train"><span>🧠</span><small>Train</small></button>
+      <button class="nav-item" data-tab-btn="oral"><span>🎙️</span><small>Oral</small></button>
+      <button class="nav-item" data-tab-btn="progress"><span>📊</span><small>Progress</small></button>
+    </nav>
+  </section>
+
+  <!-- PROFILE -->
+  <section id="screen-profile" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-nav="app">←</button>
+      <span class="topbar-title">Profil</span>
+      <span></span>
+    </header>
+    <div class="content">
+      <p class="profile-row">Niveau : <strong id="profile-level">B3</strong></p>
+      <p class="profile-row muted" id="profile-university">Université : non renseignée</p>
+      <button class="btn-secondary mt" id="logout-btn">Se déconnecter</button>
+    </div>
+  </section>
+
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
