@@ -1,74 +1,53 @@
-# MED OS — V0.1 (PWA, déploiement 100% depuis mobile)
+# MED OS — V0.2 (PWA)
 
-## Fonctionnel dans cette V0.1
-- Navigation complète (Splash → Connexion → Onboarding → Accueil/Learn/Train/Oral/Progress → Profil)
-- Niveau académique, université enregistrés sur ton téléphone (localStorage)
-- Mode clair/sombre
-- Minuteur + interface d'enregistrement Think Fast (Oral)
-- Installable comme app sur écran d'accueil Android (PWA)
-- Fonctionne partiellement hors-ligne une fois ouvert une première fois
+## Réellement fonctionnel dans cette version
+- Interface plein écran, responsive téléphone/tablette/ordinateur (fini le petit encart centré)
+- Navigation flottante moderne, animations légères
+- **Import PDF réel** : sélection depuis les fichiers/la galerie, stockage local (IndexedDB), liste "Mes cours" avec nom/taille/date, ouverture du PDF, suppression
+- **Train** : structure réelle (choix du cours importé + difficulté), message honnête tant que l'analyse IA n'est pas branchée
+- **Oral / Think Fast** : tirage aléatoire animé du sujet, minuteur configurable (2/5/10 min), **enregistrement micro réel** (MediaRecorder), écoute de l'enregistrement
+- **Progression** : statistiques réelles (cours importés, sessions, temps d'étude cumulé du micro) — jamais de chiffres inventés
+- Mode clair/sombre soigné, profil éditable (niveau, université, filière, préférences)
+- PWA installable, icônes adaptatives (maskable), cache hors-ligne de la coquille
 
-## Pas encore branché (marqué "à venir" dans l'app)
+## Toujours volontairement non branché (indiqué clairement dans l'app)
 - Authentification réelle (Supabase)
-- Import et analyse de PDF
-- Génération d'exercices réels (Train)
-- Analyse vocale (Oral)
-- Calcul réel de progression (Progress) — volontairement vide
+- Analyse IA des PDF (extraction de notions)
+- Génération d'exercices réels dans Train
+- Analyse IA de la présentation orale (structure, exactitude, score…)
 
 ---
 
-## Déploiement — entièrement depuis ton téléphone
+## Déployer la mise à jour depuis ton téléphone (GitHub)
 
-### Étape 1 — Créer un compte GitHub
-- Ouvre **github.com** dans Chrome (Android)
-- "Sign up" → crée un compte gratuit avec ton e-mail
+1. Ouvre ton dépôt `med-os` sur github.com
+2. **Add file → Upload files**
+3. Sélectionne tous les fichiers extraits du zip fourni (ils remplacent les anciens du même nom)
+4. **Commit changes**
+5. Attends 1-2 minutes, recharge `https://tonpseudo.github.io/med-os/`
+6. Si l'app était déjà installée sur ton écran d'accueil : ouvre-la, puis fais une actualisation forcée une première fois pour que le nouveau service worker prenne le relais
 
-### Étape 2 — Créer un dépôt (repository)
-- En haut à droite, appuie sur **+** → **New repository**
-- Nom : `med-os`
-- Coche **Public**
-- Ne coche PAS "Add a README" (on va tout envoyer nous-mêmes)
-- Appuie sur **Create repository**
-
-### Étape 3 — Extraire le zip sur ton téléphone
-- Télécharge le fichier `med-os-pwa.zip` que je t'ai donné
-- Ouvre l'app **Fichiers** (ou "Mes fichiers") de ton téléphone
-- Repère le zip téléchargé → appuie longuement dessus → **Extraire** (ou "Décompresser")
-- Tu obtiens un dossier avec 8 fichiers à plat (index.html, style.css, app.js, manifest.json, sw.js, icon-192.png, icon-512.png, README.md)
-
-### Étape 4 — Envoyer les fichiers sur GitHub
-- Sur la page de ton dépôt `med-os`, appuie sur **Add file** → **Upload files**
-- Appuie sur "choose your files" et sélectionne **tous les fichiers extraits** (multi-sélection dans ta galerie/fichiers)
-- En bas, appuie sur **Commit changes**
-
-### Étape 5 — Activer GitHub Pages
-- Dans ton dépôt : **Settings** (onglet en haut) → **Pages** (menu de gauche)
-- Sous "Branch", choisis **main** et dossier **/ (root)** → **Save**
-- Attends 1 à 2 minutes, puis recharge la page : une URL apparaît, du type
-  `https://tonpseudo.github.io/med-os/`
-
-### Étape 6 — Installer MED OS comme une app
-- Ouvre cette URL dans **Chrome sur Android**
-- Menu ⋮ (en haut à droite) → **Installer l'application** (ou "Ajouter à l'écran d'accueil")
-- MED OS apparaît maintenant comme une vraie app sur ton téléphone, avec son icône
-
----
+## Test à faire sur ton téléphone
+- Vérifie que l'app occupe bien tout l'écran (plus de petit cadre)
+- Importe un vrai PDF depuis Learn, ouvre-le, supprime-le
+- Dans Oral, lance un tirage de sujet, autorise le micro, enregistre-toi, écoute le résultat
+- Vérifie que Progress affiche bien tes vraies statistiques après ce test
 
 ## Erreurs fréquentes
+**Le micro ne fonctionne pas / rien ne se passe au clic sur le bouton d'enregistrement**
+→ Vérifie que tu as autorisé l'accès au micro dans Chrome (une popup doit apparaître au premier essai). Si tu l'as refusée par erreur : Paramètres du site (icône ⓘ à côté de l'URL) → Micro → Autoriser.
 
-**Après l'upload, le site affiche une erreur 404**
-→ Vérifie que `index.html` est bien à la racine du dépôt (pas dans un sous-dossier). Si GitHub a créé un dossier `med-os-pwa/` à l'intérieur du dépôt, ouvre-le et déplace les fichiers à la racine, ou refais l'upload en sélectionnant directement les fichiers (pas le dossier zip).
+**Le PDF importé ne s'affiche pas dans "Mes cours"**
+→ Vérifie qu'il s'agit bien d'un fichier .pdf. Réessaie l'import.
 
-**Le bouton "Installer l'application" n'apparaît pas dans Chrome**
-→ Attends que la page finisse de charger complètement, puis recharge une fois. Il faut que le site soit servi en HTTPS (c'est automatique avec GitHub Pages).
-
-**Les changements que je fais dans les fichiers n'apparaissent pas**
-→ GitHub Pages met parfois 1-2 minutes à se mettre à jour après un nouvel "upload files". Recharge la page en forçant (garder le doigt sur le bouton actualiser de Chrome → "Actualisation forcée" si disponible).
+**L'app affiche encore l'ancienne version après mise à jour**
+→ Le service worker garde une ancienne version en cache. Ferme complètement l'onglet/l'app installée, rouvre-la, ou fais une actualisation forcée.
 
 ---
 
 ## Prochaine étape prévue
-1. Ta validation du design/parcours V0.1
-2. Branchement de Supabase (auth réelle + profil persistant, remplace localStorage)
-3. Import PDF réel + analyse des notions (Learn)
-4. Génération d'exercices à partir des vraies notions (Train)
+1. Ta validation de ce test réel (design, taille, navigation, import PDF, oral)
+2. Branchement de Supabase (authentification réelle, profil persistant en ligne)
+3. Analyse IA des PDF importés (Learn)
+4. Génération d'exercices réels à partir des notions extraites (Train)
+5. Analyse IA de la présentation orale (Oral)
