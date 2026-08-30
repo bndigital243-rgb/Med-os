@@ -4,15 +4,18 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>MED OS</title>
-<meta name="theme-color" content="#2F6E5C" />
+<meta name="theme-color" content="#215B4A" />
 <meta name="description" content="MED OS — Apprendre, raisonner, s'exprimer, progresser." />
 <link rel="manifest" href="manifest.json" />
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png" />
 <link rel="apple-touch-icon" href="icon-192.png" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="style.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body data-theme="light">
 
@@ -21,11 +24,11 @@
   <!-- SPLASH -->
   <section id="screen-splash" class="screen active">
     <div class="splash">
-      <div class="logo">⚕</div>
+      <div class="logo-mark"><img src="icon-192.png" alt="" width="64" height="64" /></div>
       <h1 class="brand">MED OS</h1>
       <p class="tagline">Apprendre. Raisonner. S'exprimer. Progresser.</p>
       <button class="btn-primary" data-nav="login">Commencer</button>
-      <p class="version">V0.2 — shell web/PWA</p>
+      <p class="version">V0.3 — apprentissage réel à partir de tes cours</p>
     </div>
   </section>
 
@@ -43,7 +46,7 @@
       <input class="field" type="password" placeholder="••••••••••" autocomplete="current-password" />
       <button class="btn-primary mt" data-nav="onboarding">Se connecter</button>
       <div class="badge-row">
-        <span class="coming-soon">Authentification réelle (Supabase) à venir</span>
+        <span class="coming-soon">Authentification en ligne (Supabase) en préparation</span>
       </div>
     </div>
   </section>
@@ -56,6 +59,8 @@
       <button class="icon-btn" data-action="toggle-theme" data-icon="moon"></button>
     </header>
     <div class="content narrow">
+      <label class="field-label">Nom complet</label>
+      <input class="field" id="ob-name" type="text" placeholder="Ton prénom et nom" />
       <label class="field-label">Niveau académique</label>
       <div class="chip-row" data-chip-group="level">
         <button class="chip" data-level="B1">B1</button>
@@ -77,7 +82,7 @@
     <header class="appbar">
       <div>
         <p class="eyebrow" id="header-level">B3 • Médecine</p>
-        <h1 class="greeting">Bonjour 👋</h1>
+        <h1 class="greeting" id="header-greeting">Bonjour 👋</h1>
       </div>
       <div class="header-actions">
         <button class="icon-btn" data-action="toggle-theme" data-icon="moon"></button>
@@ -88,23 +93,27 @@
     <main class="tab-content">
       <!-- HOME -->
       <div class="tab-panel active" data-tab="home">
-        <div id="home-summary"></div>
-
-        <p class="section-title">Raccourcis</p>
-        <div class="shortcut-grid">
-          <button class="shortcut" data-goto-tab="learn">
-            <span class="shortcut-icon" data-icon="book"></span>
-            <span>Learn</span>
+        <p class="section-title" style="margin-top:0">Que veux-tu travailler aujourd'hui ?</p>
+        <div class="quick-grid">
+          <button class="quick-action" data-quick="continue">
+            <span class="quick-icon" data-icon="book"></span><span>Continuer mon cours</span>
           </button>
-          <button class="shortcut" data-goto-tab="train">
-            <span class="shortcut-icon" data-icon="zap"></span>
-            <span>Train</span>
+          <button class="quick-action" data-quick="train">
+            <span class="quick-icon" data-icon="zap"></span><span>M'entraîner</span>
           </button>
-          <button class="shortcut" data-goto-tab="oral">
-            <span class="shortcut-icon" data-icon="mic"></span>
-            <span>Oral</span>
+          <button class="quick-action" data-quick="flashcards">
+            <span class="quick-icon" data-icon="layers"></span><span>Réviser mes flashcards</span>
+          </button>
+          <button class="quick-action" data-quick="oral">
+            <span class="quick-icon" data-icon="mic"></span><span>Faire un oral</span>
           </button>
         </div>
+
+        <p class="section-title">Ta progression</p>
+        <div id="home-progress-mini"></div>
+
+        <p class="section-title">À travailler aujourd'hui</p>
+        <div id="home-recommendation"></div>
       </div>
 
       <!-- LEARN -->
@@ -124,6 +133,13 @@
           <p class="card-title">Entraîne-toi à partir de tes cours</p>
           <label class="field-label">Cours</label>
           <select class="field" id="train-course"></select>
+          <label class="field-label">Type d'entraînement</label>
+          <select class="field" id="train-type">
+            <option value="mixte">Mixte (QCM + Vrai/Faux)</option>
+            <option value="qcm">QCM</option>
+            <option value="vf">Vrai / Faux</option>
+            <option value="flashcards">Flashcards</option>
+          </select>
           <label class="field-label">Niveau de difficulté</label>
           <select class="field" id="train-difficulty">
             <option>Facile</option>
@@ -145,6 +161,9 @@
         <p class="section-title" style="margin-top:0">Ma progression</p>
         <div id="progress-stats"></div>
         <p id="progress-empty" class="hint-sub center-text"></p>
+        <div id="progress-per-course"></div>
+        <p class="section-title" id="progress-activity-title" style="display:none">Dernières activités</p>
+        <div id="progress-activity"></div>
       </div>
     </main>
 
@@ -165,6 +184,8 @@
       <span></span>
     </header>
     <div class="content narrow">
+      <label class="field-label">Nom complet</label>
+      <input class="field" id="profile-name" type="text" placeholder="Ton prénom et nom" />
       <label class="field-label">Niveau académique</label>
       <div class="chip-row" data-chip-group="level">
         <button class="chip" data-level="B1">B1</button>
@@ -197,9 +218,50 @@
     </div>
   </section>
 
+  <!-- COURSE DETAIL -->
+  <section id="screen-course-detail" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-back data-icon="arrow-left"></button>
+      <span class="topbar-title">Cours</span>
+      <span></span>
+    </header>
+    <div class="content" id="course-detail-content"></div>
+  </section>
+
+  <!-- SUMMARY / SHEET / NOTIONS (texte long) -->
+  <section id="screen-doc" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-back data-icon="arrow-left"></button>
+      <span class="topbar-title" id="doc-title">Résumé</span>
+      <span></span>
+    </header>
+    <div class="content" id="doc-content"></div>
+  </section>
+
+  <!-- FLASHCARDS -->
+  <section id="screen-flashcards" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-back data-icon="arrow-left"></button>
+      <span class="topbar-title">Flashcards</span>
+      <span></span>
+    </header>
+    <div class="content" id="flashcards-content"></div>
+  </section>
+
+  <!-- QUIZ (QCM / Vrai-Faux / Mixte) -->
+  <section id="screen-quiz" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-back data-icon="arrow-left"></button>
+      <span class="topbar-title" id="quiz-title">Quiz</span>
+      <span></span>
+    </header>
+    <div class="content" id="quiz-content"></div>
+  </section>
+
 </div>
 
 <input type="file" id="pdf-input" accept="application/pdf" hidden />
 <script src="app.js"></script>
+<script src="study.js"></script>
 </body>
 </html>
