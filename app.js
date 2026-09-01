@@ -1,7 +1,18 @@
-// MED OS — V0.3 (web/PWA, sans framework)
-// Ce que fait réellement ce fichier : navigation, thème, profil, stockage des cours
-// (IndexedDB), statistiques réelles, journal d'activité, module Oral complet.
+// MED OS — app.js — V0.4
+// Navigation, thème, profil, stockage des cours (IndexedDB), statistiques
+// réelles basées sur des journaux d'activité structurés, module Oral complet.
 // Le moteur d'extraction/génération à partir des PDF est dans study.js.
+//
+// CORRECTIFS V0.4 (par rapport aux retours de test) :
+// - Le minuteur Oral se calcule désormais à partir du temps réel écoulé
+//   (Date.now()), plus par simple décrément à chaque tick : il ne peut plus
+//   dériver ni "accélérer".
+// - Chaque séance Oral / Train / Flashcards est enregistrée individuellement
+//   (sujet, durée prévue, durée réelle, score, date) dans un journal structuré,
+//   au lieu d'un seul compteur cumulé — Progression affiche donc la bonne
+//   donnée pour la bonne séance, plus une somme qui prêtait à confusion.
+// - Un jeton de session protège contre les minuteurs "fantômes" si on quitte
+//   l'onglet Oral pendant un enregistrement.
 
 /* ---------------------------------------------------------------------
    ICONES (SVG inline)
@@ -64,18 +75,25 @@ function applyMotion() {
 }
 
 /* ---------------------------------------------------------------------
-   JOURNAL D'ACTIVITE REEL (localStorage)
+   JOURNAUX REELS (localStorage) — un enregistrement structuré par activité,
+   pas seulement un compteur cumulé (correctif V0.4)
 --------------------------------------------------------------------- */
 function logActivity(type, label) {
   const log = JSON.parse(store.get("medos_activity_log", "[]"));
   log.unshift({ ts: Date.now(), type, label });
-  store.set("medos_activity_log", JSON.stringify(log.slice(0, 20)));
+  store.set("medos_activity_log", JSON.stringify(log.slice(0, 30)));
 }
 function bumpCounter(key, by = 1) {
   const v = parseInt(store.get(key, "0"), 10) + by;
   store.set(key, String(v));
   return v;
 }
+function pushLog(key, entry) {
+  const log = JSON.parse(store.get(key, "[]"));
+  log.unshift(entry);
+  store.set(key, JSON.stringify(log.slice(0, 50)));
+}
+function getLog(key) { return JSON.parse(store.get(key, "[]")); }
 function recordWeakCategory(category) {
   if (!category) return;
   const map = JSON.parse(store.get("medos_weak_categories", "{}"));
@@ -89,6 +107,9 @@ function recordWeakCategory(category) {
 let navStack = [];
 function goTo(screenId, opts = {}) {
   const current = document.querySelector(".screen.active");
+  if (current && current.id === "screen-app" && document.querySelector('.tab-panel[data-tab="oral"]').classList.contains("active")) {
+    leaveOralIfRecording();
+  }
   if (opts.push && current) navStack.push(current.id.replace("screen-", ""));
   if (!opts.push && !opts.keepStack) navStack = [];
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
@@ -108,6 +129,8 @@ function goBack(fallback = "app") {
   if (prev === "app") refreshHome();
 }
 function goToTab(tabId) {
+  const wasOral = document.querySelector('.tab-panel[data-tab="oral"]').classList.contains("active");
+  if (wasOral && tabId !== "oral") leaveOralIfRecording();
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
   document.querySelector('.tab-panel[data-tab="' + tabId + '"]').classList.add("active");
   document.querySelectorAll(".nav-item").forEach((n) => n.classList.remove("active"));
@@ -142,7 +165,8 @@ async function handleQuickAction(kind) {
   } else if (kind === "train") {
     goTo("app"); goToTab("train");
   } else if (kind === "flashcards") {
-    if (courses.length === 1) { goTo("app"); startFlashcards(courses[0].id); }
+    const ready = courses.filter((c) => c.status === "ready");
+    if (ready.length === 1) { goTo("app"); startFlashcards(ready[0].id); }
     else { goTo("app"); goToTab("learn"); }
   } else if (kind === "oral") {
     goTo("app"); goToTab("oral");
@@ -199,7 +223,7 @@ async function addCourse(file) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    const req = tx.objectStore(STORE).add({ name: file.name, size: file.size, date: Date.now(), blob: file, ready: false });
+    const req = tx.objectStore(STORE).add({ name: file.name, size: file.size, date: Date.now(), blob: file, status: "importing" });
     req.onsuccess = () => resolve(req.result);
     tx.onerror = () => reject(tx.error);
   });
@@ -272,7 +296,7 @@ pdfInput.addEventListener("change", async (e) => {
   pdfInput.value = "";
   refreshCourseList();
   logActivity("import", "Cours importé : " + file.name);
-  analyzeCourse(id).then(() => { refreshCourseList(); refreshTrainCourses(); });
+  analyzeCourse(id); // gère elle-même le statut et le rafraîchissement, avec timeout — ne bloque jamais
 });
 
 async function refreshCourseList() {
@@ -288,17 +312,14 @@ async function refreshCourseList() {
     return;
   }
   list.innerHTML = '<div class="course-grid">' + courses.map((c) => {
-    let statusHTML = "";
-    if (!c.ready) statusHTML = '<p class="course-status pending">Analyse en cours…</p>';
-    else if (c.lowText) statusHTML = '<p class="course-status low">Texte insuffisant (PDF probablement scanné)</p>';
-    else statusHTML = '<p class="course-status">' + (c.pages || "?") + ' pages • prêt</p>';
+    const info = statusInfo(c);
     return `
     <button class="course-card" data-open-course="${c.id}">
       <div class="file-icon" data-icon="file"></div>
       <div class="course-info">
         <p class="course-name">${escapeHTML(c.name)}</p>
         <p class="course-meta">PDF • ${formatSize(c.size)} • ${formatDate(c.date)}</p>
-        ${statusHTML}
+        <p class="course-status-line small ${info.cls}">${info.note}</p>
       </div>
       <div class="course-actions">
         <button data-open="${c.id}" data-icon="external" title="Ouvrir le PDF"></button>
@@ -339,7 +360,7 @@ function escapeHTML(s) {
 --------------------------------------------------------------------- */
 async function refreshTrainCourses() {
   const select = document.getElementById("train-course");
-  const courses = (await getCourses()).filter((c) => c.ready && !c.lowText);
+  const courses = (await getCourses()).filter((c) => c.status === "ready");
   const launchBtn = document.getElementById("train-launch");
   if (courses.length === 0) {
     select.innerHTML = '<option value="">Aucun cours prêt</option>';
@@ -352,22 +373,44 @@ async function refreshTrainCourses() {
 }
 
 /* ---------------------------------------------------------------------
-   ORAL — durée d'abord, tirage animé, préparation, micro réel, feedback
+   ORAL — durée d'abord, tirage animé, préparation, micro réel, minuteur
+   fiable (temps réel), reconnaissance vocale native si disponible.
 --------------------------------------------------------------------- */
 const ORAL_SUBJECTS = [
   "Otite", "Pneumonie", "Anémie", "Insuffisance cardiaque", "Diabète",
   "Paludisme", "Méningite", "Gastrite", "Asthme", "Hypertension artérielle",
   "Appendicite", "Tuberculose",
 ];
+// Petite base de mots-clés de référence par sujet (associations courantes de cours,
+// utilisée uniquement pour vérifier si la présentation les a mentionnés — ce n'est
+// pas une validation médicale, juste un indicateur de couverture du sujet).
+const SUBJECT_KEYWORDS = {
+  "Otite": ["douleur", "fièvre", "oreille", "tympan", "audition", "antibiotique"],
+  "Pneumonie": ["fièvre", "toux", "dyspnée", "crépitants", "radiographie", "antibiotique"],
+  "Anémie": ["fatigue", "pâleur", "hémoglobine", "fer", "essoufflement"],
+  "Insuffisance cardiaque": ["dyspnée", "œdème", "fatigue", "cœur", "diurétique"],
+  "Diabète": ["glycémie", "insuline", "soif", "polyurie", "sucre"],
+  "Paludisme": ["fièvre", "frissons", "moustique", "parasite", "antipaludique"],
+  "Méningite": ["fièvre", "raideur", "céphalée", "vomissement", "ponction"],
+  "Gastrite": ["douleur", "estomac", "nausée", "brûlure", "acidité"],
+  "Asthme": ["essoufflement", "sifflement", "toux", "bronches", "inhalateur"],
+  "Hypertension artérielle": ["tension", "céphalée", "cœur", "sel", "traitement"],
+  "Appendicite": ["douleur", "fièvre", "abdomen", "chirurgie", "nausée"],
+  "Tuberculose": ["toux", "fièvre", "sueurs", "poumon", "traitement"],
+};
+
 let oralDuration = 120;
-let mediaRecorder = null, audioChunks = [], recordTimerInt = null, recordSecondsLeft = 0, recordStartTs = 0;
+let oralSeq = 0;
+let activeOral = null; // { token, subject, targetSec, startTs, timerInt, mediaRecorder, chunks, stream, recognition, transcript }
+
+function speechSupported() { return "webkitSpeechRecognition" in window || "SpeechRecognition" in window; }
 
 function renderOralIntro() {
   const c = document.getElementById("oral-container");
   c.innerHTML = `
     <div class="oral-intro">
       <div class="icon-circle-lg" data-icon="mic"></div>
-      <h2>Think Fast — Présentation orale</h2>
+      <h2>Entraînement oral</h2>
       <p class="hint-sub">Teste ta capacité à présenter un sujet médical à l'oral, sans préparation.</p>
       <p class="drawing-label mt">Choisis ta durée</p>
       <div class="duration-row" id="duration-row">
@@ -377,6 +420,9 @@ function renderOralIntro() {
         <button class="duration-chip" data-duration="600">10 min</button>
       </div>
       <button class="btn-primary mt" id="draw-btn" style="max-width:260px">Lancer le tirage</button>
+      ${speechSupported()
+        ? '<span class="coming-soon good">Analyse automatique disponible sur cet appareil</span>'
+        : '<span class="coming-soon">Analyse automatique indisponible sur ce navigateur (essaie Chrome)</span>'}
     </div>`;
   renderIcons(c);
   const row = document.getElementById("duration-row");
@@ -414,23 +460,22 @@ function runDrawAnimation() {
 function runPrepCountdown(subject) {
   const c = document.getElementById("oral-container");
   let n = 3;
-  c.innerHTML = `<div class="drawing-box"><p class="drawing-label">🎯 Sujet sélectionné : ${subject}</p><p class="drawing-word settled" id="prep-count">Prépare-toi… ${n}</p></div>`;
+  c.innerHTML = `<div class="drawing-box"><p class="drawing-label">🎯 Sujet sélectionné : ${subject}</p><p class="drawing-word settled">Es-tu prête ?</p><p class="hint-sub" id="prep-count">Début dans ${n}…</p></div>`;
   const el = document.getElementById("prep-count");
   const int = setInterval(() => {
     n--;
     if (n <= 0) { clearInterval(int); renderOralSession(subject); return; }
-    el.textContent = "Prépare-toi… " + n;
+    el.textContent = "Début dans " + n + "…";
   }, 700);
 }
 
 function renderOralSession(subject) {
-  recordSecondsLeft = oralDuration;
   const c = document.getElementById("oral-container");
   c.innerHTML = `
     <div class="session-box">
       <p class="drawing-label">🎯 Sujet sélectionné</p>
       <p class="session-subject">${subject}</p>
-      <p class="session-timer" id="session-timer">${formatTimer(recordSecondsLeft)}</p>
+      <p class="session-timer" id="session-timer">${formatTimer(oralDuration)}</p>
       <button class="record-btn" id="record-btn" data-icon="mic"></button>
       <p class="record-hint" id="record-hint">Appuie pour commencer l'enregistrement</p>
       <p class="mic-error" id="mic-error" style="display:none"></p>
@@ -438,7 +483,7 @@ function renderOralSession(subject) {
   renderIcons(c);
   document.getElementById("record-btn").addEventListener("click", () => startOralRecording(subject));
 }
-function formatTimer(s) { const m = Math.floor(s / 60), sec = s % 60; return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0"); }
+function formatTimer(s) { const m = Math.floor(Math.max(s, 0) / 60), sec = Math.max(s, 0) % 60; return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0"); }
 
 async function startOralRecording(subject) {
   const btn = document.getElementById("record-btn");
@@ -446,56 +491,138 @@ async function startOralRecording(subject) {
   const errEl = document.getElementById("mic-error");
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    audioChunks = [];
-    mediaRecorder = new MediaRecorder(stream);
-    mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
-    mediaRecorder.onstop = () => { stream.getTracks().forEach((t) => t.stop()); finishOralRecording(subject); };
-    mediaRecorder.start();
-    recordStartTs = Date.now();
+    const token = ++oralSeq;
+    activeOral = { token, subject, targetSec: oralDuration, startTs: Date.now(), timerInt: null, mediaRecorder: null, chunks: [], stream, recognition: null, transcript: "" };
+
+    const rec = new MediaRecorder(stream);
+    activeOral.mediaRecorder = rec;
+    rec.ondataavailable = (e) => activeOral && activeOral.token === token && activeOral.chunks.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (activeOral && activeOral.token === token) finishOralRecording(token);
+    };
+    rec.start();
+
+    // Reconnaissance vocale native (réelle) si le navigateur la propose — sinon, on ne simule rien.
+    if (speechSupported()) {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const recognition = new SR();
+      recognition.lang = "fr-FR";
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.onresult = (ev) => {
+        if (!activeOral || activeOral.token !== token) return;
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) activeOral.transcript += ev.results[i][0].transcript + " ";
+        }
+      };
+      recognition.onerror = () => {}; // dégradation silencieuse : le minuteur/enregistrement audio restent valables
+      try { recognition.start(); activeOral.recognition = recognition; } catch (e) {}
+    }
+
     btn.classList.add("recording"); btn.setAttribute("data-icon", "square"); renderIcons(btn.parentElement);
     hint.textContent = "Enregistrement en cours… appuie pour arrêter";
-    btn.onclick = () => stopOralRecording();
-    recordTimerInt = setInterval(() => {
-      recordSecondsLeft--;
-      document.getElementById("session-timer").textContent = formatTimer(Math.max(recordSecondsLeft, 0));
-      if (recordSecondsLeft <= 0) stopOralRecording();
-    }, 1000);
+    btn.onclick = () => stopOralRecording(token);
+
+    // Minuteur basé sur le temps réel écoulé (Date.now()) : ne dérive jamais,
+    // contrairement à un simple décompte par tick.
+    activeOral.timerInt = setInterval(() => {
+      if (!activeOral || activeOral.token !== token) return;
+      const elapsed = Math.round((Date.now() - activeOral.startTs) / 1000);
+      const remaining = activeOral.targetSec - elapsed;
+      const el = document.getElementById("session-timer");
+      if (el) el.textContent = formatTimer(remaining);
+      if (remaining <= 0) stopOralRecording(token);
+    }, 250);
   } catch (err) {
     errEl.style.display = "block";
     errEl.textContent = "Impossible d'accéder au micro. Vérifie les autorisations de ton navigateur.";
   }
 }
-function stopOralRecording() {
-  clearInterval(recordTimerInt);
-  if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+
+function stopOralRecording(token) {
+  if (!activeOral || activeOral.token !== token) return;
+  if (activeOral.timerInt) { clearInterval(activeOral.timerInt); activeOral.timerInt = null; }
+  if (activeOral.recognition) { try { activeOral.recognition.stop(); } catch (e) {} }
+  if (activeOral.mediaRecorder && activeOral.mediaRecorder.state !== "inactive") activeOral.mediaRecorder.stop();
 }
-function finishOralRecording(subject) {
-  const elapsed = Math.round((Date.now() - recordStartTs) / 1000);
+
+// Si on quitte l'onglet Oral pendant un enregistrement : on l'arrête proprement
+// sans l'enregistrer comme séance terminée (évite les minuteurs fantômes).
+function leaveOralIfRecording() {
+  if (!activeOral) return;
+  const token = activeOral.token;
+  if (activeOral.timerInt) clearInterval(activeOral.timerInt);
+  if (activeOral.recognition) { try { activeOral.recognition.stop(); } catch (e) {} }
+  if (activeOral.mediaRecorder && activeOral.mediaRecorder.state !== "inactive") {
+    activeOral.mediaRecorder.onstop = () => { if (activeOral) activeOral.stream.getTracks().forEach((t) => t.stop()); };
+    activeOral.mediaRecorder.stop();
+  } else if (activeOral.stream) {
+    activeOral.stream.getTracks().forEach((t) => t.stop());
+  }
+  activeOral = null;
+}
+
+function finishOralRecording(token) {
+  if (!activeOral || activeOral.token !== token) return;
+  const { subject, targetSec, startTs, chunks, transcript } = activeOral;
+  const elapsed = Math.round((Date.now() - startTs) / 1000);
+
   bumpCounter("medos_oral_sessions", 1);
   bumpCounter("medos_oral_seconds", elapsed);
-  logActivity("oral", "Présentation orale : " + subject);
+  pushLog("medos_oral_log", { subject, targetSec, actualSec: elapsed, date: Date.now(), transcript: transcript ? transcript.trim() : "" });
+  logActivity("oral", "Oral : " + subject + " — " + formatTimer(elapsed) + " / " + formatTimer(targetSec));
 
-  const blob = new Blob(audioChunks, { type: "audio/webm" });
+  const blob = new Blob(chunks, { type: "audio/webm" });
   const url = URL.createObjectURL(blob);
   const c = document.getElementById("oral-container");
   c.innerHTML = `
     <div class="result-box">
       <p class="drawing-label">Enregistrement terminé ✅</p>
       <p class="session-subject">${subject}</p>
+      <p class="hint-sub">Temps réel utilisé : ${formatTimer(elapsed)} sur ${formatTimer(targetSec)} prévues</p>
       <audio controls src="${url}"></audio>
       <button class="btn-primary mt" id="see-feedback" style="max-width:260px">Voir mon feedback</button>
       <button class="btn-ghost" id="restart-oral">Recommencer</button>
     </div>`;
   document.getElementById("restart-oral").addEventListener("click", renderOralIntro);
-  document.getElementById("see-feedback").addEventListener("click", () => renderOralFeedback(subject, elapsed, oralDuration));
+  document.getElementById("see-feedback").addEventListener("click", () => renderOralFeedback(subject, elapsed, targetSec, transcript));
+  activeOral = null;
 }
 
-function renderOralFeedback(subject, elapsedSec, targetSec) {
+function renderOralFeedback(subject, elapsedSec, targetSec, transcript) {
   const c = document.getElementById("oral-container");
   const ratio = elapsedSec / targetSec;
   let timeVerdict = "Durée bien maîtrisée.";
   if (ratio < 0.5) timeVerdict = "Présentation courte par rapport au temps prévu.";
   else if (ratio > 1.05) timeVerdict = "Temps légèrement dépassé.";
+
+  let autoBlock = "";
+  const clean = (transcript || "").trim();
+  if (clean.length > 0) {
+    const wordCount = clean.split(/\s+/).filter(Boolean).length;
+    const refKeywords = SUBJECT_KEYWORDS[subject] || [];
+    const lower = clean.toLowerCase();
+    const mentioned = refKeywords.filter((k) => lower.includes(k));
+    const missing = refKeywords.filter((k) => !lower.includes(k));
+    autoBlock = `
+      <span class="coming-soon good">Analyse automatique disponible</span>
+      <div class="feedback-block">
+        <p class="fb-label">Ce que tu as dit (transcription réelle)</p>
+        <p class="fb-value transcript">${escapeHTML(clean)}</p>
+      </div>
+      <div class="feedback-block">
+        <p class="fb-label">Volume de discours</p>
+        <p class="fb-value">${wordCount} mots prononcés en ${formatTimer(elapsedSec)}.</p>
+      </div>
+      <div class="feedback-block">
+        <p class="fb-label">Mots-clés associés au sujet (repère, pas une validation médicale)</p>
+        <p class="fb-value">Mentionnés : ${mentioned.length ? escapeHTML(mentioned.join(", ")) : "aucun"}<br/>Pas repérés : ${missing.length ? escapeHTML(missing.join(", ")) : "—"}</p>
+      </div>`;
+  } else {
+    autoBlock = `<span class="coming-soon">Transcription indisponible pour cette séance (navigateur non compatible ou micro refusé)</span>`;
+  }
+
   c.innerHTML = `
     <div class="content" style="padding:4px 0">
       <p class="section-title" style="margin-bottom:10px">Feedback — ${subject}</p>
@@ -505,25 +632,10 @@ function renderOralFeedback(subject, elapsedSec, targetSec) {
         <p class="fb-value">${formatTimer(elapsedSec)} sur ${formatTimer(targetSec)} prévues — ${timeVerdict}</p>
       </div>
 
-      <span class="example-tag">Exemple de rendu à venir</span>
-      <p class="hint-sub" style="margin-bottom:12px">Les blocs ci-dessous illustrent le futur rapport une fois l'analyse vocale IA connectée — ils ne portent pas encore sur ta présentation réelle.</p>
+      ${autoBlock}
 
-      <div class="feedback-block">
-        <p class="fb-label">Structure</p>
-        <p class="fb-value">Ex. : introduction, définition, signes cliniques, prise en charge, conclusion.</p>
-      </div>
-      <div class="feedback-block">
-        <p class="fb-label">Pertinence médicale</p>
-        <p class="fb-value">Ex. : vérification des notions citées par rapport aux données de référence.</p>
-      </div>
-      <div class="feedback-block">
-        <p class="fb-label">Clarté & terminologie</p>
-        <p class="fb-value">Ex. : usage du vocabulaire médical approprié, fluidité du discours.</p>
-      </div>
-      <div class="feedback-block">
-        <p class="fb-label">Points à améliorer</p>
-        <p class="fb-value">Ex. : éléments oubliés, répétitions, gestion du temps.</p>
-      </div>
+      <span class="coming-soon mt">Analyse IA avancée non disponible</span>
+      <p class="hint-sub" style="margin-top:6px">La vérification approfondie du contenu médical (structure clinique complète, exactitude, éléments oubliés) demande une API IA qui n'est pas encore connectée à ce prototype.</p>
 
       <button class="btn-secondary mt" id="fb-restart">Nouveau tirage</button>
     </div>`;
@@ -531,17 +643,22 @@ function renderOralFeedback(subject, elapsedSec, targetSec) {
 }
 
 /* ---------------------------------------------------------------------
-   PROGRESS — statistiques réelles + par cours + activité
+   PROGRESS — statistiques réelles à partir des journaux structurés
 --------------------------------------------------------------------- */
 async function refreshProgress() {
   const courses = await getCourses();
-  const oralSessions = parseInt(store.get("medos_oral_sessions", "0"), 10);
-  const oralSeconds = parseInt(store.get("medos_oral_seconds", "0"), 10);
-  const trainSessions = parseInt(store.get("medos_train_sessions", "0"), 10);
-  const qcmAnswered = parseInt(store.get("medos_qcm_answered", "0"), 10);
-  const qcmCorrect = parseInt(store.get("medos_qcm_correct", "0"), 10);
-  const flashcardsReviewed = parseInt(store.get("medos_flashcards_reviewed", "0"), 10);
-  const studyMinutes = Math.round(oralSeconds / 60) + Math.round(parseInt(store.get("medos_train_seconds", "0"), 10) / 60);
+  const oralLog = getLog("medos_oral_log");
+  const trainLog = getLog("medos_train_log");
+  const fcLog = getLog("medos_flashcards_log");
+
+  const oralSessions = oralLog.length;
+  const oralSeconds = oralLog.reduce((a, s) => a + (s.actualSec || 0), 0);
+  const trainSessions = trainLog.length;
+  const qcmAnswered = trainLog.reduce((a, s) => a + (s.total || 0), 0);
+  const qcmCorrect = trainLog.reduce((a, s) => a + (s.correct || 0), 0);
+  const trainSeconds = trainLog.reduce((a, s) => a + (s.durationSec || 0), 0);
+  const flashcardsReviewed = fcLog.reduce((a, s) => a + (s.total || 0), 0);
+  const studyMinutes = Math.round((oralSeconds + trainSeconds) / 60);
   const avgScore = qcmAnswered > 0 ? Math.round((qcmCorrect / qcmAnswered) * 100) + " %" : "—";
 
   document.getElementById("progress-stats").innerHTML = `
@@ -551,7 +668,7 @@ async function refreshProgress() {
       <div class="stat-card"><p class="stat-value">${qcmAnswered}</p><p class="stat-label">Questions répondues</p></div>
       <div class="stat-card"><p class="stat-value">${flashcardsReviewed}</p><p class="stat-label">Flashcards révisées</p></div>
       <div class="stat-card"><p class="stat-value">${oralSessions}</p><p class="stat-label">Présentations Oral</p></div>
-      <div class="stat-card"><p class="stat-value">${studyMinutes} min</p><p class="stat-label">Temps d'étude</p></div>
+      <div class="stat-card"><p class="stat-value">${studyMinutes} min</p><p class="stat-label">Temps d'étude (total)</p></div>
       <div class="stat-card"><p class="stat-value">${avgScore}</p><p class="stat-label">Score moyen (QCM)</p></div>
     </div>`;
 
@@ -560,7 +677,24 @@ async function refreshProgress() {
     ? "Aucune donnée pour le moment. Commence ton premier entraînement pour voir apparaître ta progression."
     : "";
 
-  // Par cours (activité réelle comptée par cours)
+  // Dernière séance de chaque type — répond directement à "quelle a été ma dernière séance ?"
+  const lastBox = document.getElementById("progress-last");
+  const lastCards = [];
+  if (oralLog[0]) {
+    const s = oralLog[0];
+    lastCards.push(`<div class="last-card"><p class="last-title">Dernière présentation orale</p>
+      <p class="last-detail">${escapeHTML(s.subject)} — ${formatTimer(s.actualSec)} utilisées sur ${formatTimer(s.targetSec)} prévues</p>
+      <p class="hint-sub">${timeAgo(s.date)}</p></div>`);
+  }
+  if (trainLog[0]) {
+    const s = trainLog[0];
+    lastCards.push(`<div class="last-card"><p class="last-title">Dernière session Train</p>
+      <p class="last-detail">${escapeHTML(s.courseName)} — ${s.correct}/${s.total} (${s.scorePct}%)</p>
+      <p class="hint-sub">${timeAgo(s.date)}</p></div>`);
+  }
+  lastBox.innerHTML = lastCards.join("");
+
+  // Par cours
   const perCourseBox = document.getElementById("progress-per-course");
   const activityMap = JSON.parse(store.get("medos_course_activity", "{}"));
   if (courses.length === 0) { perCourseBox.innerHTML = ""; }
@@ -574,11 +708,9 @@ async function refreshProgress() {
     }).join("");
   }
 
-  // Domaines à renforcer (réel, basé sur les erreurs)
   const weak = JSON.parse(store.get("medos_weak_categories", "{}"));
   const weakEntries = Object.entries(weak).sort((a, b) => b[1] - a[1]);
 
-  // Dernières activités
   const log = JSON.parse(store.get("medos_activity_log", "[]"));
   const activityBox = document.getElementById("progress-activity");
   const activityTitle = document.getElementById("progress-activity-title");
@@ -602,16 +734,16 @@ async function refreshProgress() {
 --------------------------------------------------------------------- */
 async function refreshHome() {
   const courses = await getCourses();
-  const oralSessions = parseInt(store.get("medos_oral_sessions", "0"), 10);
-  const trainSessions = parseInt(store.get("medos_train_sessions", "0"), 10);
-  const qcmAnswered = parseInt(store.get("medos_qcm_answered", "0"), 10);
-  const qcmCorrect = parseInt(store.get("medos_qcm_correct", "0"), 10);
+  const oralLog = getLog("medos_oral_log");
+  const trainLog = getLog("medos_train_log");
+  const qcmAnswered = trainLog.reduce((a, s) => a + (s.total || 0), 0);
+  const qcmCorrect = trainLog.reduce((a, s) => a + (s.correct || 0), 0);
 
   document.getElementById("home-progress-mini").innerHTML = `
     <div class="mini-stats">
       <div class="mini-stat"><b>${courses.length}</b><span>Cours</span></div>
-      <div class="mini-stat"><b>${trainSessions}</b><span>Sessions</span></div>
-      <div class="mini-stat"><b>${oralSessions}</b><span>Oral</span></div>
+      <div class="mini-stat"><b>${trainLog.length}</b><span>Sessions</span></div>
+      <div class="mini-stat"><b>${oralLog.length}</b><span>Oral</span></div>
       <div class="mini-stat"><b>${qcmAnswered ? Math.round((qcmCorrect / qcmAnswered) * 100) + "%" : "—"}</b><span>Score moyen</span></div>
     </div>`;
 
@@ -622,7 +754,7 @@ async function refreshHome() {
     reco.innerHTML = `<div class="reco-card"><div class="reco-icon" data-icon="target"></div>
       <div><p class="reco-title">${escapeHTML(weakEntries[0][0])}</p>
       <p class="reco-sub">Plusieurs erreurs récentes sur ce thème — une session ciblée t'aiderait à progresser.</p></div></div>`;
-  } else if (courses.length || oralSessions || trainSessions) {
+  } else if (courses.length || oralLog.length || trainLog.length) {
     reco.innerHTML = `<div class="reco-card"><div class="reco-icon" data-icon="sparkles"></div>
       <div><p class="reco-title">Aucune lacune identifiée pour l'instant</p>
       <p class="reco-sub">Continue tes sessions pour affiner tes recommandations.</p></div></div>`;
@@ -640,6 +772,7 @@ async function refreshHome() {
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); });
 }
+window.addEventListener("beforeunload", () => leaveOralIfRecording());
 renderIcons();
 applyTheme();
 applyMotion();

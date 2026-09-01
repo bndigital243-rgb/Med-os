@@ -1,22 +1,49 @@
-// MED OS — study.js — V0.3
+// MED OS — study.js — V0.4
 // Moteur réel d'exploitation des cours PDF importés.
 // AUCUNE API IA n'est utilisée ici : le texte est réellement extrait du PDF
 // (pdf.js, dans le navigateur) puis traité par des règles déterministes
-// (fréquence des mots, mots-clés médicaux). C'est une extraction locale
-// réelle, pas une intelligence artificielle — l'app le précise à l'étudiante.
+// (fréquence des mots, mots-clés). C'est une extraction locale réelle,
+// pas une intelligence artificielle — l'app le précise à l'étudiante.
+//
+// CORRECTIF V0.4 : l'extraction ne peut plus rester bloquée indéfiniment.
+// Un délai maximum (timeout) encadre chaque étape ; si pdf.js ne répond pas
+// (connexion instable, PDF corrompu, worker injoignable...), le cours passe
+// explicitement en état d'erreur au lieu de rester sur "Analyse en cours".
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const PDF_STEP_TIMEOUT_MS = 25000;
+
+// Garde : si pdf.js n'a pas pu se charger (CDN injoignable), on ne casse pas
+// le reste du script — sans cette garde, toute la suite de study.js (y compris
+// les écouteurs d'événements en bas de fichier) ne s'exécutait plus du tout.
+if (typeof pdfjsLib !== "undefined") {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+} else {
+  console.warn("pdf.js indisponible (connexion ?) — l'extraction PDF sera en erreur explicite, pas bloquée.");
+}
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Délai dépassé (" + label + ")")), ms)),
+  ]);
+}
 
 /* ---------------------------------------------------------------------
-   EXTRACTION DE TEXTE (réel, via pdf.js)
+   EXTRACTION DE TEXTE (réel, via pdf.js, avec timeout et rapport de pages
+   immédiat dès qu'il est connu — avant même la fin de l'extraction)
 --------------------------------------------------------------------- */
-async function extractPdfText(blob) {
+async function extractPdfText(blob, onPagesKnown) {
+  if (typeof pdfjsLib === "undefined") throw new Error("pdf.js indisponible");
   const buf = await blob.arrayBuffer();
-  const doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  let text = "";
+  const doc = await withTimeout(pdfjsLib.getDocument({ data: buf }).promise, PDF_STEP_TIMEOUT_MS, "ouverture du PDF");
   const numPages = doc.numPages;
-  const maxPages = Math.min(numPages, 60); // limite raisonnable pour un traitement local rapide
+  if (onPagesKnown) { try { await onPagesKnown(numPages); } catch (e) {} }
+
+  let text = "";
+  const maxPages = Math.min(numPages, 50); // limite raisonnable pour un traitement local rapide
+  const deadline = Date.now() + PDF_STEP_TIMEOUT_MS;
   for (let i = 1; i <= maxPages; i++) {
+    if (Date.now() > deadline) break; // extraction partielle plutôt que blocage total
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
     text += content.items.map((it) => it.str).join(" ") + "\n";
@@ -24,23 +51,45 @@ async function extractPdfText(blob) {
   return { text, numPages };
 }
 
+/* ---------------------------------------------------------------------
+   ANALYSE D'UN COURS — statut explicite à chaque étape :
+   importing -> analyzing -> ready | low-text | error
+--------------------------------------------------------------------- */
 async function analyzeCourse(id) {
+  await updateCourse(id, { status: "analyzing", errorMsg: null });
+  refreshCourseList();
+
   try {
     const course = await getCourse(id);
     if (!course) return;
-    const { text, numPages } = await extractPdfText(course.blob);
+
+    const { text, numPages } = await extractPdfText(course.blob, async (n) => {
+      await updateCourse(id, { pages: n }); // le nombre de pages s'affiche dès qu'on le connaît
+      refreshCourseList();
+    });
+
     const clean = text.replace(/\s+/g, " ").trim();
-    const lowText = clean.length < 200;
-    await updateCourse(id, { ready: true, pages: numPages, text: clean, lowText, analyzedAt: Date.now() });
+    if (clean.length < 200) {
+      await updateCourse(id, { status: "low-text", pages: numPages, text: clean, analyzedAt: Date.now() });
+    } else {
+      await updateCourse(id, { status: "ready", pages: numPages, text: clean, analyzedAt: Date.now() });
+    }
   } catch (err) {
-    await updateCourse(id, { ready: true, lowText: true, text: "", pages: null, analyzedAt: Date.now() });
+    await updateCourse(id, {
+      status: "error",
+      errorMsg: (err && err.message) || "Erreur inconnue",
+      analyzedAt: Date.now(),
+    });
   }
+  refreshCourseList();
+  refreshTrainCourses();
 }
 
 /* ---------------------------------------------------------------------
    MOTEUR TEXTE (résumé / fiche / flashcards / QCM / vrai-faux)
+   Logique inchangée depuis la V0.3 — c'était déjà réel et fonctionnel.
 --------------------------------------------------------------------- */
-const FR_STOP = new Set(["le","la","les","de","des","du","un","une","et","en","à","au","aux","que","qui","quoi","pour","dans","sur","par","avec","est","sont","être","été","ce","cet","cette","ces","il","elle","ils","elles","on","nous","vous","je","tu","se","sa","son","ses","leur","leurs","plus","comme","mais","ou","où","donc","car","ne","pas","aussi","très","peut","peuvent","doit","doivent","cela","ceci","ainsi","entre","sans","sous","vers","depuis","lors","lorsque","chez","selon","tout","tous","toute","toutes","autre","autres","même","mêmes","fait","faire","être","avoir","avons","avez","ont","dont","leurs","notre","votre","nos","vos"]);
+const FR_STOP = new Set(["le","la","les","de","des","du","un","une","et","en","à","au","aux","que","qui","quoi","pour","dans","sur","par","avec","est","sont","être","été","ce","cet","cette","ces","il","elle","ils","elles","on","nous","vous","je","tu","se","sa","son","ses","leur","leurs","plus","comme","mais","ou","où","donc","car","ne","pas","aussi","très","peut","peuvent","doit","doivent","cela","ceci","ainsi","entre","sans","sous","vers","depuis","lors","lorsque","chez","selon","tout","tous","toute","toutes","autre","autres","même","mêmes","fait","faire","avoir","avons","avez","ont","dont","notre","votre","nos","vos"]);
 
 const engineCache = new Map();
 
@@ -62,7 +111,6 @@ function buildEngine(text) {
     return { text: s, score };
   }).sort((a, b) => b.score - a.score);
 
-  // pool de termes "cloze" : mots capitalisés significatifs hors début de phrase
   const termSet = new Set();
   sentences.forEach((s) => {
     const matches = s.match(/(?<=\s)[A-ZÀ-Ý][a-zà-ÿ]{3,}/g) || [];
@@ -110,6 +158,21 @@ function categorize(sentenceLower) {
 --------------------------------------------------------------------- */
 let currentCourseId = null;
 
+function statusInfo(course) {
+  switch (course.status) {
+    case "ready":
+      return { note: (course.pages || "?") + " pages • Cours analysé ✓", cls: "status-ready", canRetry: false };
+    case "low-text":
+      return { note: "Texte insuffisant dans ce PDF (probablement scanné) — outils non disponibles pour ce cours", cls: "status-warn", canRetry: false };
+    case "error":
+      return { note: "Analyse impossible" + (course.errorMsg ? " (" + course.errorMsg + ")" : "") + " — réessaie ou vérifie ta connexion", cls: "status-error", canRetry: true };
+    case "analyzing":
+      return { note: (course.pages ? course.pages + " pages détectées • " : "") + "Analyse en cours — certaines fonctions seront disponibles dans quelques secondes", cls: "status-pending", canRetry: false };
+    default:
+      return { note: "Cours importé — préparation de l'analyse…", cls: "status-pending", canRetry: false };
+  }
+}
+
 async function openCourseDetail(id) {
   currentCourseId = id;
   const course = await getCourse(id);
@@ -117,11 +180,8 @@ async function openCourseDetail(id) {
   if (!course) { box.innerHTML = "<p>Cours introuvable.</p>"; goTo("course-detail", { push: true }); return; }
 
   const previewText = course.text ? course.text.slice(0, 320) + "…" : "";
-  let statusNote = "";
-  if (!course.ready) statusNote = '<p class="hint-sub">Analyse du contenu en cours…</p>';
-  else if (course.lowText) statusNote = '<p class="hint-sub">Peu de texte détecté dans ce PDF (probablement scanné) — les outils ci-dessous ne sont pas disponibles pour ce cours.</p>';
-
-  const disabled = !course.ready || course.lowText ? "disabled" : "";
+  const info = statusInfo(course);
+  const disabled = course.status === "ready" ? "" : "disabled";
 
   box.innerHTML = `
     <div class="course-hero">
@@ -129,7 +189,8 @@ async function openCourseDetail(id) {
       <p class="hint-sub">${course.pages ? course.pages + " pages • " : ""}PDF • ${formatDate(course.date)}</p>
     </div>
     ${previewText ? `<div class="course-preview">${escapeHTML(previewText)}</div>` : ""}
-    ${statusNote}
+    <p class="course-status-line ${info.cls}">${info.note}</p>
+    ${info.canRetry ? `<button class="btn-secondary" id="retry-analysis" style="margin-bottom:14px">Réessayer l'analyse</button>` : ""}
     <div class="action-grid">
       <button class="action-card" data-act="summary" ${disabled}><span class="action-icon" data-icon="file"></span><span class="label">Résumé</span></button>
       <button class="action-card" data-act="sheet" ${disabled}><span class="action-icon" data-icon="clipboard"></span><span class="label">Fiche de révision</span></button>
@@ -140,6 +201,8 @@ async function openCourseDetail(id) {
       <button class="action-card" data-act="train" style="grid-column:1/3"><span class="action-icon" data-icon="zap"></span><span class="label">S'entraîner (Train)</span></button>
     </div>`;
   renderIcons(box);
+  const retryBtn = document.getElementById("retry-analysis");
+  if (retryBtn) retryBtn.addEventListener("click", () => { analyzeCourse(id).then(() => openCourseDetail(id)); });
   goTo("course-detail", { push: true });
 }
 
@@ -215,7 +278,7 @@ async function renderNotionsScreen(id) {
 }
 
 /* ---------------------------------------------------------------------
-   FLASHCARDS
+   FLASHCARDS (réelles) — journal structuré pour Progression
 --------------------------------------------------------------------- */
 function makeFlashcards(eng, n) {
   const picks = topSentences(eng, n);
@@ -231,13 +294,14 @@ function makeFlashcards(eng, n) {
   });
 }
 
-let fcState = { cards: [], index: 0, flipped: false, known: 0, review: 0, courseId: null };
+let fcState = { cards: [], index: 0, flipped: false, known: 0, review: 0, courseId: null, courseName: "" };
 
 async function startFlashcards(id) {
   const eng = await getEngine(id);
+  const course = await getCourse(id);
   const cards = makeFlashcards(eng, 14);
   if (cards.length === 0) { alert("Pas assez de contenu exploitable dans ce cours pour générer des flashcards."); return; }
-  fcState = { cards, index: 0, flipped: false, known: 0, review: 0, courseId: id };
+  fcState = { cards, index: 0, flipped: false, known: 0, review: 0, courseId: id, courseName: course ? course.name : "" };
   renderFlashcard();
   goTo("flashcards", { push: true });
 }
@@ -247,7 +311,11 @@ function renderFlashcard() {
   if (fcState.index >= total) {
     bumpCounter("medos_flashcards_reviewed", total);
     bumpCourseActivity(fcState.courseId);
-    logActivity("flashcards", "Session de flashcards terminée");
+    pushLog("medos_flashcards_log", {
+      courseId: fcState.courseId, courseName: fcState.courseName,
+      total, known: fcState.known, review: fcState.review, date: Date.now(),
+    });
+    logActivity("flashcards", "Flashcards : " + fcState.known + "/" + total + " maîtrisées (" + fcState.courseName + ")");
     box.innerHTML = `
       <div class="quiz-result-box">
         <p class="section-title">Session terminée</p>
@@ -282,7 +350,7 @@ function renderFlashcard() {
 }
 
 /* ---------------------------------------------------------------------
-   QUIZ — QCM cloze / Vrai-Faux / Mixte
+   QUIZ — QCM cloze / Vrai-Faux / Mixte — journal structuré pour Progression
 --------------------------------------------------------------------- */
 function shuffle(arr) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
@@ -299,7 +367,7 @@ function makeQcmQuestions(eng, n) {
     if (distractors.length < 3) continue;
     const options = shuffle([term, ...distractors]);
     const prompt = words.map((w, i) => (i === idx ? "____" : w)).join(" ");
-    qs.push({ type: "qcm", prompt, options, correct: options.indexOf(term), category: categorize(p.text.toLowerCase()) });
+    qs.push({ type: "qcm", prompt, options, correct: options.indexOf(term), category: categorize(p.text.toLowerCase()), explain: p.text });
   }
   return qs;
 }
@@ -315,24 +383,25 @@ function makeVfQuestions(eng, n) {
         statement = statement.replace(numMatch[0], newNum);
       } else if (/ est /.test(statement)) statement = statement.replace(/ est /, " n'est pas ");
       else if (/ sont /.test(statement)) statement = statement.replace(/ sont /, " ne sont pas ");
-      else return { type: "vf", prompt: p.text, correct: true, category: categorize(p.text.toLowerCase()) };
+      else return { type: "vf", prompt: p.text, correct: true, category: categorize(p.text.toLowerCase()), explain: p.text };
     }
-    return { type: "vf", prompt: statement, correct: isTrue, category: categorize(p.text.toLowerCase()) };
+    return { type: "vf", prompt: statement, correct: isTrue, category: categorize(p.text.toLowerCase()), explain: p.text };
   });
 }
 
-let quizState = { questions: [], index: 0, correct: 0, review: [], courseId: null, kind: null };
+let quizState = { questions: [], index: 0, correct: 0, review: [], courseId: null, courseName: "", kind: null, startTs: 0 };
 
 async function startQuiz(id, kind, n) {
   const eng = await getEngine(id);
+  const course = await getCourse(id);
   let questions = [];
   if (kind === "qcm") questions = makeQcmQuestions(eng, n);
   else if (kind === "vf") questions = makeVfQuestions(eng, n);
-  else { // mixte
+  else {
     questions = shuffle([...makeQcmQuestions(eng, Math.ceil(n / 2)), ...makeVfQuestions(eng, Math.floor(n / 2))]);
   }
   if (questions.length === 0) { alert("Pas assez de contenu exploitable dans ce cours pour générer ce type d'exercice."); return; }
-  quizState = { questions, index: 0, correct: 0, review: [], courseId: id, kind };
+  quizState = { questions, index: 0, correct: 0, review: [], courseId: id, courseName: course ? course.name : "", kind, startTs: Date.now() };
   document.getElementById("quiz-title").textContent = kind === "qcm" ? "QCM" : kind === "vf" ? "Vrai / Faux" : "Entraînement";
   renderQuizQuestion();
   goTo("quiz", { push: true });
@@ -342,11 +411,17 @@ function renderQuizQuestion() {
   const box = document.getElementById("quiz-content");
   const total = quizState.questions.length;
   if (quizState.index >= total) {
+    const durationSec = Math.round((Date.now() - quizState.startTs) / 1000);
     bumpCounter("medos_train_sessions", 1);
     bumpCounter("medos_qcm_answered", total);
     bumpCounter("medos_qcm_correct", quizState.correct);
     bumpCourseActivity(quizState.courseId);
-    logActivity("train", "Session terminée — " + quizState.correct + "/" + total);
+    pushLog("medos_train_log", {
+      courseId: quizState.courseId, courseName: quizState.courseName, kind: quizState.kind,
+      total, correct: quizState.correct, scorePct: Math.round((quizState.correct / total) * 100),
+      durationSec, date: Date.now(),
+    });
+    logActivity("train", "Session Train : " + quizState.correct + "/" + total + " (" + quizState.courseName + ")");
     quizState.review.forEach((r) => { if (!r.wasCorrect) recordWeakCategory(r.category); });
     box.innerHTML = `
       <div class="quiz-result-box">
@@ -357,7 +432,7 @@ function renderQuizQuestion() {
       <div>${quizState.review.map((r) => `
         <div class="quiz-review-item">
           <span class="${r.wasCorrect ? "tag-ok" : "tag-ko"}">${r.wasCorrect ? "✓" : "✗"}</span>
-          <span>${escapeHTML(r.prompt)}</span>
+          <div><span>${escapeHTML(r.prompt)}</span>${r.wasCorrect ? "" : `<p class="quiz-explain">Réponse issue du cours : « ${escapeHTML(r.explain)} »</p>`}</div>
         </div>`).join("")}</div>
       <button class="btn-primary mt" id="quiz-restart">Recommencer</button>
       <button class="btn-ghost" data-back style="margin-top:10px">Retour au cours</button>`;
@@ -372,6 +447,7 @@ function renderQuizQuestion() {
         <button class="quiz-option" data-answer="true">Vrai</button>
         <button class="quiz-option" data-answer="false">Faux</button>
       </div>
+      <p class="quiz-explain-live" id="quiz-explain-live" style="display:none"></p>
       <button class="btn-primary mt" id="quiz-next" style="display:none">Question suivante</button>`;
     box.querySelectorAll("[data-answer]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -384,13 +460,16 @@ function renderQuizQuestion() {
           b.disabled = true;
         });
         if (ok) quizState.correct++;
-        quizState.review.push({ prompt: q.prompt, wasCorrect: ok, category: q.category });
+        quizState.review.push({ prompt: q.prompt, wasCorrect: ok, category: q.category, explain: q.explain });
+        const ex = document.getElementById("quiz-explain-live");
+        ex.style.display = "block"; ex.textContent = "D'après ton cours : « " + q.explain + " »";
         document.getElementById("quiz-next").style.display = "block";
       });
     });
   } else {
     box.innerHTML = `${progress}<p class="quiz-prompt">${escapeHTML(q.prompt)}</p>
       <div class="quiz-options">${q.options.map((o, i) => `<button class="quiz-option" data-i="${i}">${escapeHTML(o)}</button>`).join("")}</div>
+      <p class="quiz-explain-live" id="quiz-explain-live" style="display:none"></p>
       <button class="btn-primary mt" id="quiz-next" style="display:none">Question suivante</button>`;
     box.querySelectorAll("[data-i]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -403,7 +482,9 @@ function renderQuizQuestion() {
           b.disabled = true;
         });
         if (ok) quizState.correct++;
-        quizState.review.push({ prompt: q.prompt, wasCorrect: ok, category: q.category });
+        quizState.review.push({ prompt: q.prompt, wasCorrect: ok, category: q.category, explain: q.explain });
+        const ex = document.getElementById("quiz-explain-live");
+        ex.style.display = "block"; ex.textContent = "D'après ton cours : « " + q.explain + " »";
         document.getElementById("quiz-next").style.display = "block";
       });
     });
@@ -427,7 +508,7 @@ document.getElementById("train-launch").addEventListener("click", async () => {
   const type = document.getElementById("train-type").value;
   const diff = document.getElementById("train-difficulty").value;
   const msg = document.getElementById("train-message");
-  if (!courseId) { msg.textContent = "Importe et attends l'analyse d'un cours avant de t'entraîner."; return; }
+  if (!courseId) { msg.textContent = "Importe un cours et attends la fin de son analyse avant de t'entraîner."; return; }
   const counts = { Facile: 5, Moyen: 8, Difficile: 12 };
   const n = counts[diff] || 8;
   msg.textContent = "";

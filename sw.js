@@ -1,7 +1,7 @@
 // Service worker — cache la coquille de l'app pour un fonctionnement hors-ligne
 // de base. Ne met jamais en cache les PDF (IndexedDB) ni les librairies externes
 // (pdf.js) chargées à la demande.
-const CACHE = "medos-shell-v3";
+const CACHE = "medos-shell-v4";
 const SHELL = [
   "./", "./index.html", "./style.css", "./app.js", "./study.js", "./manifest.json",
   "./icon-192.png", "./icon-512.png", "./icon-192-maskable.png", "./icon-512-maskable.png",
